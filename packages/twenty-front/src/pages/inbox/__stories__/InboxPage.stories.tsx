@@ -380,18 +380,20 @@ const meta = {
             ({ lastActivityAt }) => lastActivityAt === 'DescNullsLast',
           );
 
+          if (isOrderedByLastActivity) {
+            threads.sort((firstThread, secondThread) =>
+              (secondThread.lastActivityAt ?? '').localeCompare(
+                firstThread.lastActivityAt ?? '',
+              ),
+            );
+          }
+
           return HttpResponse.json({
             data: {
               agentChatThreads: getRecordConnectionFromRecords({
                 objectMetadataItems,
                 objectMetadataItem,
-                records: isOrderedByLastActivity
-                  ? threads.sort((firstThread, secondThread) =>
-                      (secondThread.lastActivityAt ?? '').localeCompare(
-                        firstThread.lastActivityAt ?? '',
-                      ),
-                    )
-                  : threads,
+                records: threads,
               }),
             },
           });
