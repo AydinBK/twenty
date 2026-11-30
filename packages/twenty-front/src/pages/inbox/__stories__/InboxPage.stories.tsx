@@ -7,18 +7,18 @@ import {
 } from '@storybook/react-vite';
 import { graphql, HttpResponse } from 'msw';
 import { MotionGlobalConfig } from 'framer-motion';
+import { Suspense } from 'react';
 import {
   MemoryRouter,
   Route,
   Routes,
   useLocation,
   useNavigate,
-  useParams,
 } from 'react-router-dom';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
 import {
   AppPath,
-  OpenRecordIn,
+  ObjectOpenRecordIn,
   StandardObjectNameSingular,
   SidePanelPages,
 } from 'twenty-shared/types';
@@ -35,10 +35,8 @@ import { AGENT_CHAT_THREAD_PRESET_FILTER } from 'twenty-shared/ai';
 
 import { WorkspaceRouteObjectsContext } from '@/app/routing/components/WorkspaceRouteObjectsProvider';
 import { type WorkspaceRouteObject } from '@/app/routing/types/WorkspaceRouteObject';
-import { currentWorkspaceMemberState } from '@/auth/states/currentWorkspaceMemberState';
 import { currentWorkspaceState } from '@/auth/states/currentWorkspaceState';
 import { RouteContextStoreProvider } from '@/context-store/components/RouteContextStoreProvider';
-import { AiChatThreadRecordView } from '@/inbox/components/AiChatThreadRecordView';
 import { INBOX_LAYOUT } from '@/inbox/constants/InboxLayout';
 import { lastVisitedViewPerObjectMetadataItemState } from '@/navigation/states/lastVisitedViewPerObjectMetadataItemState';
 import { ViewType } from '@/views/types/ViewType';
@@ -56,6 +54,7 @@ import { type AiChatThreadRecord } from '@/ai-chat/threads/types/AiChatThreadRec
 import { MAIN_CONTEXT_STORE_INSTANCE_ID } from '@/context-store/constants/MainContextStoreInstanceId';
 import { ContextStoreComponentInstanceContext } from '@/context-store/states/contexts/ContextStoreComponentInstanceContext';
 import { objectMetadataItemsSelector } from '@/object-metadata/states/objectMetadataItemsSelector';
+import { isRecordSplitViewListShownFamilyState } from '@/object-record/record-split-view/states/isRecordSplitViewListShownFamilyState';
 import { getRecordConnectionFromRecords } from '@/object-record/cache/utils/getRecordConnectionFromRecords';
 import { recordStoreFamilyState } from '@/object-record/record-store/states/recordStoreFamilyState';
 import { useOpenAskAiPageInSidePanel } from '@/side-panel/hooks/useOpenAskAiPageInSidePanel';
@@ -64,6 +63,7 @@ import { sidePanelNavigationStackState } from '@/side-panel/states/sidePanelNavi
 import { jotaiStore } from '@/ui/utilities/state/jotai/jotaiStore';
 import { FeatureFlagKey } from '~/generated-metadata/graphql';
 import { InboxPage } from '~/pages/inbox/InboxPage';
+import { RecordShowPage } from '~/pages/object-record/RecordShowPage';
 import { mockCurrentWorkspace } from '~/testing/mock-data/users';
 import { setTestViewsInMetadataStore } from '~/testing/utils/setTestViewsInMetadataStore';
 import { MemoryRouterAppNavigatorProvider } from '~/testing/components/MemoryRouterAppNavigatorProvider';
@@ -141,14 +141,6 @@ const INBOX_STORY_VIEW: ViewWithRelations = {
   viewSorts: [],
 };
 
-const InboxThreadRecordRoute = () => {
-  const { objectRecordId } = useParams();
-
-  return isDefined(objectRecordId) ? (
-    <AiChatThreadRecordView objectRecordId={objectRecordId} />
-  ) : null;
-};
-
 const InboxRouteNavigation = () => {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
@@ -213,7 +205,11 @@ const InboxRouteDecorator: Decorator = (Story, { parameters }) => (
               <Route path={AppPath.RecordIndexPage} element={null} />
               <Route
                 path={AppPath.RecordShowPage}
-                element={<InboxThreadRecordRoute />}
+                element={
+                  <Suspense fallback={null}>
+                    <RecordShowPage />
+                  </Suspense>
+                }
               />
             </Routes>
           </StyledInboxStory>
@@ -701,8 +697,13 @@ export const TriageAfterReopeningConversation: Story = {
 export const ThreadRecordRouteWithInboxViews: Story = {
   parameters: { hasInboxRecordRoutes: true },
   beforeEach: () => {
-    jotaiStore.set(inboxLayoutState.atom, INBOX_LAYOUT.SPLIT_VIEW);
     jotaiStore.set(lastVisitedViewPerObjectMetadataItemState.atom, null);
+    jotaiStore.set(
+      isRecordSplitViewListShownFamilyState.atomFamily(
+        TEST_CHAT_OBJECT_METADATA_ID,
+      ),
+      true,
+    );
     jotaiStore.set(currentWorkspaceState.atom, {
       ...mockCurrentWorkspace,
       featureFlags: [
@@ -720,20 +721,21 @@ export const ThreadRecordRouteWithInboxViews: Story = {
       {},
       routeChangeOptions,
     );
+    const firstThreadPath = `/object/agentChatThread/${FIRST_THREAD_ID}?viewId=${INBOX_STORY_VIEW.id}`;
 
     setTestViewsInMetadataStore(jotaiStore, [INBOX_STORY_VIEW]);
-    jotaiStore.set(
-      currentWorkspaceMemberState.atom,
-      (currentWorkspaceMember) => {
-        if (!isDefined(currentWorkspaceMember)) {
-          return currentWorkspaceMember;
-        }
-
-        return {
-          ...currentWorkspaceMember,
-          openRecordIn: OpenRecordIn.RECORD_PAGE,
-        };
-      },
+    setTestObjectMetadataItemsInMetadataStore(
+      jotaiStore,
+      jotaiStore
+        .get(objectMetadataItemsSelector.atom)
+        .map((objectMetadataItem) =>
+          objectMetadataItem.id === TEST_CHAT_OBJECT_METADATA_ID
+            ? {
+                ...objectMetadataItem,
+                openRecordIn: ObjectOpenRecordIn.SPLIT_VIEW,
+              }
+            : objectMetadataItem,
+        ),
     );
 
     await waitFor(
@@ -753,35 +755,62 @@ export const ThreadRecordRouteWithInboxViews: Story = {
     );
 
     const listPane = within(
-      await canvas.findByRole(
-        'region',
-        { name: 'Conversation list' },
-        routeChangeOptions,
-      ),
+      await canvas.findByRole('region', { name: 'Chats' }, routeChangeOptions),
     );
 
-    await canvas.findByRole(
-      'region',
-      { name: 'Conversation' },
-      routeChangeOptions,
-    );
     await expect(
       await listPane.findByText(SECOND_THREAD_TITLE, {}, routeChangeOptions),
     ).toBeVisible();
 
     await user.click(await listPane.findByText(FIRST_THREAD_TITLE));
     await waitFor(
+      () => expect(location).toHaveTextContent(firstThreadPath),
+      routeChangeOptions,
+    );
+
+    await user.click(
+      await canvas.findByRole(
+        'button',
+        { name: 'Hide list' },
+        routeChangeOptions,
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        canvas.queryByRole('region', { name: 'Chats' }),
+      ).not.toBeInTheDocument(),
+    );
+
+    await user.click(canvas.getByRole('button', { name: 'Show list' }));
+    await canvas.findByRole('region', { name: 'Chats' });
+
+    await user.click(
+      canvas.getByRole('button', { name: 'Back through history' }),
+    );
+    await waitFor(
       () =>
         expect(location).toHaveTextContent(
-          `/object/agentChatThread/${FIRST_THREAD_ID}`,
+          `/object/agentChatThread/${SECOND_THREAD_ID}`,
         ),
       routeChangeOptions,
     );
-    await expect(listPane.getByText(SECOND_THREAD_TITLE)).toBeVisible();
 
-    await user.click(canvas.getByRole('button', { name: 'Close' }));
+    await user.click(
+      canvas.getByRole('button', { name: 'Forward through history' }),
+    );
     await waitFor(
-      () => expect(location).toHaveTextContent('/objects/agentChatThreads'),
+      () => expect(location).toHaveTextContent(firstThreadPath),
+      routeChangeOptions,
+    );
+
+    await user.click(
+      await canvas.findByRole('button', { name: 'Close' }, routeChangeOptions),
+    );
+    await waitFor(
+      () =>
+        expect(location).toHaveTextContent(
+          `/objects/agentChatThreads?viewId=${INBOX_STORY_VIEW.id}`,
+        ),
       routeChangeOptions,
     );
   },

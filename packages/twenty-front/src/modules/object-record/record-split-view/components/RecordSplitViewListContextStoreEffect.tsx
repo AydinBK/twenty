@@ -6,7 +6,7 @@ import { contextStoreCurrentViewIdComponentState } from '@/context-store/states/
 import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
 import { useSetAtomComponentState } from '@/ui/utilities/state/jotai/hooks/useSetAtomComponentState';
 
-export const InboxViewContextStoreEffect = () => {
+export const RecordSplitViewListContextStoreEffect = () => {
   const contextStoreCurrentObjectMetadataItemId = useAtomComponentStateValue(
     contextStoreCurrentObjectMetadataItemIdComponentState,
     MAIN_CONTEXT_STORE_INSTANCE_ID,
