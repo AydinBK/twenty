@@ -2,6 +2,8 @@ import { useSidePanelMenu } from '@/side-panel/hooks/useSidePanelMenu';
 import { useOpenRecordInSidePanel } from '@/side-panel/hooks/useOpenRecordInSidePanel';
 import { sidePanelPageInfoSelector } from '@/side-panel/states/sidePanelPageInfoSelector';
 import { MAIN_CONTEXT_STORE_INSTANCE_ID } from '@/context-store/constants/MainContextStoreInstanceId';
+import { contextStoreCurrentObjectMetadataItemIdComponentState } from '@/context-store/states/contextStoreCurrentObjectMetadataItemIdComponentState';
+import { contextStoreCurrentViewIdComponentState } from '@/context-store/states/contextStoreCurrentViewIdComponentState';
 import { contextStoreRecordShowParentViewComponentState } from '@/context-store/states/contextStoreRecordShowParentViewComponentState';
 import { currentRecordFilterGroupsComponentState } from '@/object-record/record-filter-group/states/currentRecordFilterGroupsComponentState';
 import { currentRecordFiltersComponentState } from '@/object-record/record-filter/states/currentRecordFiltersComponentState';
@@ -16,7 +18,8 @@ import { AppPath, OpenRecordIn, SidePanelPages } from 'twenty-shared/types';
 import { useNavigateApp } from '~/hooks/useNavigateApp';
 
 export const useOpenRecordFromIndexView = () => {
-  const { recordIndexId, objectNameSingular } = useRecordIndexContextOrThrow();
+  const { recordIndexId, objectNameSingular, objectMetadataItem } =
+    useRecordIndexContextOrThrow();
 
   const navigate = useNavigateApp();
   const { openRecordInSidePanel } = useOpenRecordInSidePanel();
@@ -37,6 +40,15 @@ export const useOpenRecordFromIndexView = () => {
   const currentRecordFilterGroups = useAtomComponentStateCallbackState(
     currentRecordFilterGroupsComponentState,
     recordIndexId,
+  );
+
+  const contextStoreCurrentObjectMetadataItemId =
+    useAtomComponentStateCallbackState(
+      contextStoreCurrentObjectMetadataItemIdComponentState,
+    );
+
+  const contextStoreCurrentViewId = useAtomComponentStateCallbackState(
+    contextStoreCurrentViewIdComponentState,
   );
 
   const { closeSidePanelMenu } = useSidePanelMenu();
@@ -103,18 +115,33 @@ export const useOpenRecordFromIndexView = () => {
           closeSidePanelMenu();
         }
 
-        navigate(AppPath.RecordShowPage, {
-          objectNameSingular,
-          objectRecordId: recordId,
-        });
+        const isContextStoreViewOfThisObject =
+          store.get(contextStoreCurrentObjectMetadataItemId) ===
+          objectMetadataItem.id;
+
+        navigate(
+          AppPath.RecordShowPage,
+          {
+            objectNameSingular,
+            objectRecordId: recordId,
+          },
+          {
+            viewId: isContextStoreViewOfThisObject
+              ? store.get(contextStoreCurrentViewId)
+              : undefined,
+          },
+        );
       }
     },
     [
       currentRecordFilters,
       currentRecordSorts,
       currentRecordFilterGroups,
+      contextStoreCurrentObjectMetadataItemId,
+      contextStoreCurrentViewId,
       recordIndexId,
       objectNameSingular,
+      objectMetadataItem.id,
       navigate,
       openRecordInSidePanel,
       openRecordIn,
