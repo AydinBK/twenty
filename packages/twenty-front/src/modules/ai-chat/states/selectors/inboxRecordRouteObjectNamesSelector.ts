@@ -8,6 +8,7 @@ import { createAtomSelector } from '@/ui/utilities/state/jotai/utils/createAtomS
 import { checkIfFeatureFlagIsEnabledOnWorkspace } from '@/workspace/utils/checkIfFeatureFlagIsEnabledOnWorkspace';
 import { FeatureFlagKey } from '~/generated-metadata/graphql';
 
+// TODO(@bosiraphael): remove with IS_INBOX_VIEWS_ENABLED, inbox threads then always use their object routes
 export const inboxRecordRouteObjectNamesSelector =
   createAtomSelector<InboxRecordRouteObjectNames | null>({
     key: 'inboxRecordRouteObjectNamesSelector',
