@@ -21,13 +21,22 @@ export const inboxChannelIdOnScreenSelector = createAtomSelector<string | null>(
         contextStoreCurrentViewIdComponentState,
         { instanceId: MAIN_CONTEXT_STORE_INSTANCE_ID },
       );
+      const aiChatThreadObjectMetadataItem = get(
+        aiChatThreadObjectMetadataItemSelector,
+      );
+
+      if (
+        !isDefined(contextStoreCurrentViewId) ||
+        !isDefined(aiChatThreadObjectMetadataItem)
+      ) {
+        return null;
+      }
 
       return getInboxViewChannelId({
         view: get(viewFromViewIdFamilySelector, {
-          viewId: contextStoreCurrentViewId ?? '',
+          viewId: contextStoreCurrentViewId,
         }),
-        inboxThreadFields:
-          get(aiChatThreadObjectMetadataItemSelector)?.fields ?? [],
+        inboxThreadFields: aiChatThreadObjectMetadataItem.fields,
       });
     },
   },
