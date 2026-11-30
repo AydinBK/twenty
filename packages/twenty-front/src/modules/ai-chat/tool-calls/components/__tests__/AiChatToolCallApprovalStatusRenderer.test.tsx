@@ -5,6 +5,8 @@ import { render, screen } from '@testing-library/react';
 import { type ToolUIPart } from 'ai';
 import { Provider as JotaiProvider } from 'jotai';
 
+import { aiChatThreadDisplayedMessagesFamilyState } from '@/ai-chat/states/display/aiChatThreadDisplayedMessagesFamilyState';
+import { newAiChatThreadIdState } from '@/ai-chat/states/newAiChatThreadIdState';
 import { AiChatToolCallApprovalStatusRenderer } from '@/ai-chat/tool-calls/components/AiChatToolCallApprovalStatusRenderer';
 import { currentWorkspaceMemberState } from '@/auth/states/currentWorkspaceMemberState';
 import { currentWorkspaceMembersState } from '@/auth/states/currentWorkspaceMembersState';
@@ -15,7 +17,13 @@ import {
 import { type WorkspaceMember } from '@/workspace-member/types/WorkspaceMember';
 import { mockedWorkspaceMemberData } from '~/testing/mock-data/users';
 
-const renderStatus = (toolPart: Partial<ToolUIPart>) =>
+const renderStatus = ({
+  toolPart,
+  isInRequestStack = false,
+}: {
+  toolPart: Partial<ToolUIPart>;
+  isInRequestStack?: boolean;
+}) =>
   render(
     <JotaiProvider store={jotaiStore}>
       <I18nProvider i18n={i18n}>
@@ -29,13 +37,14 @@ const renderStatus = (toolPart: Partial<ToolUIPart>) =>
               } as ToolUIPart
             }
             isStreaming={false}
+            isInRequestStack={isInRequestStack}
           />
         </AiChatTestInstance>
       </I18nProvider>
     </JotaiProvider>,
   );
 
-const PROPOSAL = {
+const QUEUED_PROPOSAL = {
   toolName: 'update_one_company',
   toolLabel: 'Update Company',
   summary: 'Rename Acme',
@@ -46,18 +55,39 @@ const PROPOSAL = {
 const renderDecidedStatus = ({
   status,
   decidedByWorkspaceMemberId,
+  isInRequestStack = false,
 }: {
   status: 'queued' | 'approved' | 'rejected' | 'failed';
   decidedByWorkspaceMemberId: string;
+  isInRequestStack?: boolean;
 }) =>
   renderStatus({
-    state: 'output-available',
-    input: { toolName: 'update_one_company', arguments: {}, summary: 'Rename' },
-    output: {
-      success: true,
-      result: { status, decidedByWorkspaceMemberId, proposal: PROPOSAL },
+    toolPart: {
+      state: 'output-available',
+      input: {
+        toolName: 'update_one_company',
+        arguments: {},
+        summary: 'Rename',
+      },
+      output: {
+        success: true,
+        result: {
+          status,
+          decidedByWorkspaceMemberId,
+          proposal: QUEUED_PROPOSAL,
+        },
+      },
     },
+    isInRequestStack,
   });
+
+const buildApprovalPart = (toolCallId: string, status: string) => ({
+  type: 'tool-propose_tool_call' as const,
+  toolCallId,
+  state: 'output-available' as const,
+  input: { toolName: 'update_one_company', arguments: {}, summary: 'Rename' },
+  output: { success: true, result: { status, proposal: QUEUED_PROPOSAL } },
+});
 
 const renderQueuedStatus = (decidedByWorkspaceMemberId: string) =>
   renderDecidedStatus({ status: 'queued', decidedByWorkspaceMemberId });
@@ -99,6 +129,41 @@ describe('AiChatToolCallApprovalStatusRenderer', () => {
       screen.getByText('Approved, runs once every request is answered'),
     ).toBeInTheDocument();
     expect(screen.getByText('Rename Acme')).toBeInTheDocument();
+  });
+
+  it('shows a queued call of a step still waiting in the request stack, not in the thread', () => {
+    jotaiStore.set(
+      aiChatThreadDisplayedMessagesFamilyState.atomFamily({
+        threadId: jotaiStore.get(newAiChatThreadIdState.atom),
+      }),
+      [
+        {
+          id: 'assistant-1',
+          role: 'assistant',
+          parts: [
+            buildApprovalPart('call-1', 'queued'),
+            buildApprovalPart('call-2', 'pending'),
+          ],
+        },
+      ],
+    );
+
+    const { unmount } = renderQueuedStatus('member-me');
+
+    expect(
+      screen.queryByText('Approved, runs once every request is answered'),
+    ).toBeNull();
+
+    unmount();
+    renderDecidedStatus({
+      status: 'queued',
+      decidedByWorkspaceMemberId: 'member-me',
+      isInRequestStack: true,
+    });
+
+    expect(
+      screen.getByText('Approved, runs once every request is answered'),
+    ).toBeInTheDocument();
   });
 
   it('names the teammate who approved a waiting call', () => {
@@ -154,11 +219,13 @@ describe('AiChatToolCallApprovalStatusRenderer', () => {
 
   it('explains why a call could not be proposed', () => {
     renderStatus({
-      state: 'output-available',
-      input: { toolName: 'drop_everything', arguments: {}, summary: 'Drop' },
-      output: {
-        success: false,
-        error: 'Tool "drop_everything" is not available here.',
+      toolPart: {
+        state: 'output-available',
+        input: { toolName: 'drop_everything', arguments: {}, summary: 'Drop' },
+        output: {
+          success: false,
+          error: 'Tool "drop_everything" is not available here.',
+        },
       },
     });
 
@@ -170,9 +237,15 @@ describe('AiChatToolCallApprovalStatusRenderer', () => {
 
   it('reports a call that failed when it was made', () => {
     renderStatus({
-      state: 'output-error',
-      input: { toolName: 'update_one_company', arguments: {}, summary: 'Fix' },
-      errorText: 'Registry unavailable',
+      toolPart: {
+        state: 'output-error',
+        input: {
+          toolName: 'update_one_company',
+          arguments: {},
+          summary: 'Fix',
+        },
+        errorText: 'Registry unavailable',
+      },
     });
 
     expect(screen.getByText('Could not be proposed')).toBeInTheDocument();
@@ -181,18 +254,20 @@ describe('AiChatToolCallApprovalStatusRenderer', () => {
 
   it('names an approved call by its summary', () => {
     renderStatus({
-      state: 'output-available',
-      input: { toolName: 'send_email', arguments: {}, summary: 'Follow up' },
-      output: {
-        success: true,
-        result: {
-          status: 'approved',
-          proposal: {
-            toolName: 'draft_email',
-            toolLabel: 'Send Email',
-            summary: 'Follow up',
-            arguments: {},
-            template: 'email',
+      toolPart: {
+        state: 'output-available',
+        input: { toolName: 'send_email', arguments: {}, summary: 'Follow up' },
+        output: {
+          success: true,
+          result: {
+            status: 'approved',
+            proposal: {
+              toolName: 'draft_email',
+              toolLabel: 'Send Email',
+              summary: 'Follow up',
+              arguments: {},
+              template: 'email',
+            },
           },
         },
       },
@@ -206,19 +281,21 @@ describe('AiChatToolCallApprovalStatusRenderer', () => {
     'names a rejected call by its summary (feedback: %s)',
     (feedback) => {
       renderStatus({
-        state: 'output-available',
-        input: { toolName: 'update_record', arguments: {}, summary: 'Move' },
-        output: {
-          success: true,
-          result: {
-            status: 'rejected',
-            feedback,
-            proposal: {
-              toolName: 'update_record',
-              toolLabel: 'Update Record',
-              summary: 'Move the Acme renewal to won',
-              arguments: {},
-              template: 'generic',
+        toolPart: {
+          state: 'output-available',
+          input: { toolName: 'update_record', arguments: {}, summary: 'Move' },
+          output: {
+            success: true,
+            result: {
+              status: 'rejected',
+              feedback,
+              proposal: {
+                toolName: 'update_record',
+                toolLabel: 'Update Record',
+                summary: 'Move the Acme renewal to won',
+                arguments: {},
+                template: 'generic',
+              },
             },
           },
         },
