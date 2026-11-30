@@ -1,7 +1,7 @@
 import { useStore } from 'jotai';
 
 import { useSwitchToNewAiChat } from '@/ai-chat/composer/hooks/useSwitchToNewAiChat';
-import { getInboxChannelIdOnScreen } from '@/inbox/utils/getInboxChannelIdOnScreen';
+import { inboxChannelIdOnScreenSelector } from '@/inbox/states/selectors/inboxChannelIdOnScreenSelector';
 import { useIsFeatureEnabled } from '@/workspace/hooks/useIsFeatureEnabled';
 import { FeatureFlagKey } from '~/generated-metadata/graphql';
 
@@ -17,7 +17,7 @@ export const useSwitchToNewAiChatInInboxChannel = (
   const switchToNewChatInInboxChannel = () =>
     switchToNewAiChat({
       inboxChannelId: isAiChatInboxEnabled
-        ? getInboxChannelIdOnScreen(store)
+        ? store.get(inboxChannelIdOnScreenSelector.atom)
         : null,
     });
 
