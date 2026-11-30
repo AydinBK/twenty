@@ -2,7 +2,7 @@ import { styled } from '@linaria/react';
 import { AnimatePresence } from 'framer-motion';
 import { useLingui } from '@lingui/react/macro';
 import { useRef } from 'react';
-import { Navigate, useLocation, useParams } from 'react-router-dom';
+import { Navigate, useParams } from 'react-router-dom';
 import { AppPath } from 'twenty-shared/types';
 import { getAppPath, isDefined, isValidUuid } from 'twenty-shared/utils';
 import { IconButton } from 'twenty-ui/components/input';
@@ -20,7 +20,7 @@ import { InboxThreadPagination } from '@/inbox/components/InboxThreadPagination'
 import { INBOX_LIST_PANE_WIDTH } from '@/inbox/constants/InboxListPaneWidth';
 import { AI_CHAT_NEW_THREAD_PATH_SEGMENT } from '@/ai-chat/constants/AiChatNewThreadPathSegment';
 import { inboxRecordRouteObjectNamesSelector } from '@/ai-chat/states/selectors/inboxRecordRouteObjectNamesSelector';
-import { getInboxPath } from '@/ai-chat/utils/getInboxPath';
+import { InboxRecordRouteRedirect } from '@/inbox/components/InboxRecordRouteRedirect';
 import { useInboxRecordSelectionInstanceId } from '@/inbox/hooks/useInboxRecordSelectionInstanceId';
 import { useInboxThreadListKeyboardNavigation } from '@/inbox/hooks/useInboxThreadListKeyboardNavigation';
 import { useIsInboxShowingDirectMessage } from '@/inbox/hooks/useIsInboxShowingDirectMessage';
@@ -221,7 +221,6 @@ const InboxPageContent = () => {
 export const InboxPage = () => {
   const recordSelectionInstanceId = useInboxRecordSelectionInstanceId();
   const { threadId } = useParams();
-  const location = useLocation();
   const inboxRecordRouteObjectNames = useAtomStateValue(
     inboxRecordRouteObjectNamesSelector,
   );
@@ -240,17 +239,9 @@ export const InboxPage = () => {
 
   if (isDefined(inboxRecordRouteObjectNames)) {
     return (
-      <Navigate
-        to={{
-          pathname: getInboxPath({
-            threadId: threadId ?? null,
-            inboxRecordRouteObjectNames,
-          }),
-          search: location.search,
-          hash: location.hash,
-        }}
-        state={location.state}
-        replace
+      <InboxRecordRouteRedirect
+        threadId={threadId ?? null}
+        inboxRecordRouteObjectNames={inboxRecordRouteObjectNames}
       />
     );
   }
