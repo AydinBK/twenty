@@ -62,7 +62,10 @@ type LastRanks = { tsRankCD: number; tsRank: number };
 export type SearchCursor = {
   lastRanks: LastRanks;
   lastRecordIdsPerObject: Record<string, string | undefined>;
+  lastLabelSortValuesPerObject?: Record<string, string[] | undefined>;
 };
+
+const LABEL_SORT_VALUE_ALIAS_PREFIX = 'labelSortValue';
 
 const OBJECT_METADATA_ITEMS_CHUNK_SIZE = 5;
 
@@ -303,11 +306,23 @@ export class SearchService {
 
     const tsRankExpr = `ts_rank("${SEARCH_VECTOR_FIELD.name}", to_tsquery('simple', public.unaccent_immutable(:searchTermsOr)))`;
 
+    // Without search terms every rank is 0, so order by the record label instead of the id.
+    const labelSortExpressions = isNonEmptyString(searchTerms)
+      ? []
+      : this.getLabelIdentifierColumns(
+          flatObjectMetadata,
+          flatFieldMetadataMaps,
+        ).map(
+          (column) =>
+            `COALESCE("${flatObjectMetadata.nameSingular}"."${column}"::text, '')`,
+        );
+
     const cursorWhereCondition = this.computeCursorWhereCondition({
       after,
       objectMetadataNameSingular: flatObjectMetadata.nameSingular,
       tsRankExpr,
       tsRankCDExpr,
+      labelSortExpressions,
     });
 
     const [firstField, ...remainingFields] = fieldsToSelect;
@@ -327,6 +342,13 @@ export class SearchService {
     queryBuilder
       .addSelect(tsRankCDExpr, 'tsRankCD')
       .addSelect(tsRankExpr, 'tsRank');
+
+    labelSortExpressions.forEach((expression, index) => {
+      queryBuilder.addSelect(
+        expression,
+        `${LABEL_SORT_VALUE_ALIAS_PREFIX}${index}`,
+      );
+    });
 
     if (isNonEmptyString(searchTerms)) {
       queryBuilder.andWhere(
@@ -352,9 +374,13 @@ export class SearchService {
       queryBuilder.andWhere(cursorWhereCondition);
     }
 
+    queryBuilder.orderBy(tsRankCDExpr, 'DESC').addOrderBy(tsRankExpr, 'DESC');
+
+    for (const expression of labelSortExpressions) {
+      queryBuilder.addOrderBy(expression, 'ASC');
+    }
+
     return await queryBuilder
-      .orderBy(tsRankCDExpr, 'DESC')
-      .addOrderBy(tsRankExpr, 'DESC')
       .addOrderBy('id', 'ASC', 'NULLS FIRST')
       .setParameter('searchTerms', searchTerms)
       .setParameter('searchTermsOr', searchTermsOr)
@@ -493,17 +519,29 @@ export class SearchService {
     objectMetadataNameSingular,
     tsRankExpr,
     tsRankCDExpr,
+    labelSortExpressions = [],
   }: {
     after?: string;
     objectMetadataNameSingular: string;
     tsRankExpr: string;
     tsRankCDExpr: string;
+    labelSortExpressions?: string[];
   }) {
     if (after) {
-      const { lastRanks, lastRecordIdsPerObject } =
-        decodeCursor<SearchCursor>(after);
+      const {
+        lastRanks,
+        lastRecordIdsPerObject,
+        lastLabelSortValuesPerObject,
+      } = decodeCursor<SearchCursor>(after);
 
       const lastRecordId = lastRecordIdsPerObject[objectMetadataNameSingular];
+
+      const lastLabelSortValues =
+        lastLabelSortValuesPerObject?.[objectMetadataNameSingular];
+
+      const isSortedByLabel =
+        labelSortExpressions.length > 0 &&
+        lastLabelSortValues?.length === labelSortExpressions.length;
 
       return new Brackets((qb) => {
         qb.where(`${tsRankCDExpr} < :tsRankCDLt`, {
@@ -527,7 +565,23 @@ export class SearchService {
               inner.andWhere(`${tsRankExpr} = :tsRankEq`, {
                 tsRankEq: lastRanks.tsRank,
               });
-              if (lastRecordId !== undefined) {
+              if (lastRecordId !== undefined && isSortedByLabel) {
+                const lastLabelSortValueParameters = Object.fromEntries(
+                  lastLabelSortValues.map((value, index) => [
+                    `lastLabelSortValue${index}`,
+                    value,
+                  ]),
+                );
+
+                inner.andWhere(
+                  `(${labelSortExpressions.join(', ')}, "${objectMetadataNameSingular}"."id") > (${Object.keys(
+                    lastLabelSortValueParameters,
+                  )
+                    .map((parameterName) => `:${parameterName}`)
+                    .join(', ')}, :lastRecordId)`,
+                  { ...lastLabelSortValueParameters, lastRecordId },
+                );
+              } else if (lastRecordId !== undefined) {
                 inner.andWhere('id > :lastRecordId', { lastRecordId });
               }
             }),
@@ -730,24 +784,36 @@ export class SearchService {
   computeEdges({
     sortedRecords,
     after,
+    labelSortValuesByRecordId = new Map(),
   }: {
     sortedRecords: SearchRecordDTO[];
     after?: string;
+    labelSortValuesByRecordId?: Map<string, string[]>;
   }): SearchResultEdgeDTO[] {
     const recordEdges = [];
 
-    const lastRecordIdsPerObject = after
-      ? {
-          ...decodeCursor<SearchCursor>(after).lastRecordIdsPerObject,
-        }
-      : {};
+    const previousCursor = after
+      ? decodeCursor<SearchCursor>(after)
+      : undefined;
+
+    const lastRecordIdsPerObject = {
+      ...previousCursor?.lastRecordIdsPerObject,
+    };
+
+    const lastLabelSortValuesPerObject = {
+      ...previousCursor?.lastLabelSortValuesPerObject,
+    };
 
     for (const record of sortedRecords) {
       const { objectNameSingular, tsRankCD, tsRank, recordId } = record;
 
       lastRecordIdsPerObject[objectNameSingular] = recordId;
 
-      const lastRecordIdsPerObjectSnapshot = { ...lastRecordIdsPerObject };
+      const labelSortValues = labelSortValuesByRecordId.get(recordId);
+
+      if (isDefined(labelSortValues)) {
+        lastLabelSortValuesPerObject[objectNameSingular] = labelSortValues;
+      }
 
       recordEdges.push({
         node: record,
@@ -756,7 +822,14 @@ export class SearchService {
             tsRankCD,
             tsRank,
           },
-          lastRecordIdsPerObject: lastRecordIdsPerObjectSnapshot,
+          lastRecordIdsPerObject: { ...lastRecordIdsPerObject },
+          ...(labelSortValuesByRecordId.size > 0
+            ? {
+                lastLabelSortValuesPerObject: {
+                  ...lastLabelSortValuesPerObject,
+                },
+              }
+            : {}),
         }),
       });
     }
@@ -837,6 +910,25 @@ export class SearchService {
     );
     const searchRecords = await Promise.all(recordPromises);
 
+    const labelSortValuesByRecordId = new Map<string, string[]>();
+
+    for (const { records } of recordsWithObjectMetadataItems) {
+      for (const record of records) {
+        const labelSortValues = Object.keys(record)
+          .filter((key) => key.startsWith(LABEL_SORT_VALUE_ALIAS_PREFIX))
+          .sort(
+            (firstKey, secondKey) =>
+              Number(firstKey.slice(LABEL_SORT_VALUE_ALIAS_PREFIX.length)) -
+              Number(secondKey.slice(LABEL_SORT_VALUE_ALIAS_PREFIX.length)),
+          )
+          .map((key) => String(record[key]));
+
+        if (labelSortValues.length > 0) {
+          labelSortValuesByRecordId.set(record.id, labelSortValues);
+        }
+      }
+    }
+
     const sortedRecords = this.sortSearchObjectResults(searchRecords).slice(
       0,
       limit,
@@ -844,7 +936,11 @@ export class SearchService {
 
     const hasNextPage = searchRecords.length > limit;
 
-    const recordEdges = this.computeEdges({ sortedRecords, after });
+    const recordEdges = this.computeEdges({
+      sortedRecords,
+      after,
+      labelSortValuesByRecordId,
+    });
 
     if (recordEdges.length === 0) {
       return { edges: [], pageInfo: { endCursor: null, hasNextPage } };
